@@ -30,9 +30,10 @@ export function validateBackup(data){
  if(data.history.length>5000||Object.keys(data.mistakes).length>5000)throw Error('备份记录过多。');
  const mistakes={};for(const [id,m] of Object.entries(data.mistakes)){
   if(!/^[a-z0-9_-]{1,100}$/i.test(id)||!m||![m.streak,m.errors,m.due,m.last,m.created].every(Number.isFinite)||m.streak<0||m.streak>3||m.errors<0)throw Error('错题记录格式不正确。');
-  mistakes[id]={id,streak:Math.floor(m.streak),errors:Math.floor(m.errors),due:m.due,last:m.last,created:m.created,...(['声母','韵母','声调','汉字'].includes(m.reason)?{reason:m.reason}:{})};
+  if(m.answer!==undefined&&(typeof m.answer!=='string'||m.answer.length>120))throw Error('错题答案格式不正确。');
+  mistakes[id]={...(m.answer!==undefined?{answer:m.answer}:{}),id,streak:Math.floor(m.streak),errors:Math.floor(m.errors),due:m.due,last:m.last,created:m.created,...(['声母','韵母','声调','汉字'].includes(m.reason)?{reason:m.reason}:{})};
  }
- const history=data.history.map(r=>{if(!r||typeof r.key!=='string'||r.key.length>150||typeof r.id!=='string'||r.id.length>100||!Number.isFinite(r.at)||typeof r.correct!=='boolean')throw Error('学习记录格式不正确。');return {key:r.key,id:r.id,at:r.at,correct:r.correct,mode:['choose','type','write','paper'].includes(r.mode)?r.mode:'write'};});
+ const history=data.history.map(r=>{if(!r||typeof r.key!=='string'||r.key.length>150||typeof r.id!=='string'||r.id.length>100||!Number.isFinite(r.at)||typeof r.correct!=='boolean')throw Error('学习记录格式不正确。');if(r.answer!==undefined&&(typeof r.answer!=='string'||r.answer.length>120))throw Error('作答内容格式不正确。');return {...(r.answer!==undefined?{answer:r.answer}:{}),key:r.key,id:r.id,at:r.at,correct:r.correct,mode:['choose','type','write','paper'].includes(r.mode)?r.mode:'write'};});
  const settings={rate:SPEECH_RATES.some(([rate])=>rate===data.settings?.rate)?data.settings.rate:DEFAULT_RATE,mode:['write','paper','type'].includes(data.settings?.mode)?data.settings.mode:'write',count:[6,10,15].includes(data.settings?.count)?data.settings.count:10};
  return {version:1,history,mistakes,settings,literacy:validateLiteracy(data.literacy)};
 }
@@ -43,3 +44,18 @@ export const dictationPrompts={
  '先人':'先人。提示：已经去世的祖先。请写词语：先人。'
 };
 export function dictationText(item,mode){return item.kind==='word'&&['write','paper'].includes(mode)?dictationPrompts[item.text]||item.text:item.text;}
+
+// Recover only recorded failures; an unanswered draft alone is not evidence of a mistake.
+export function restoreMistakes(state,catalog){
+ const rows=new Map(state.history.map(r=>[r.key,r]));
+ for(const r of state.session?.results||[]){if(!r||typeof r!=='object')continue;const key=`${state.session.id}-${r.index}`;rows.set(key,{...rows.get(key),...r});}
+ const failures=new Map();
+ for(const r of rows.values())if(r.correct===false&&catalog.has(r.id)&&Number.isFinite(r.at)&&r.at>=0){const list=failures.get(r.id)||[];list.push(r);failures.set(r.id,list);}
+ let changed=false;
+ for(const [id,list] of failures){list.sort((a,b)=>a.at-b.at);const first=list[0],last=list.at(-1),old=state.mistakes[id];let next=old;
+  if(!old||last.at>old.last)next={...updateMistake(old,catalog.get(id),false,last.at),created:old?.created??first.at,errors:old?Math.max(old.errors+list.filter(r=>r.at>old.last).length,list.length):list.length,...(typeof last.answer==='string'?{answer:last.answer.slice(0,120)}:{})};
+  else if(list.length>old.errors)next={...old,errors:list.length};
+  if(next!==old){state.mistakes[id]=next;changed=true;}
+ }
+ return changed;
+}

@@ -1,5 +1,5 @@
 import {validateLiteracy,mergeLiteracy} from './literacy-core.js';
-import {validateBackup} from './core.js';
+import {validateBackup,restoreMistakes} from './core.js';
 import {DEFAULT_RATE} from './audio-settings.js';
 export const KEY='pinyin-garden-v1';
 export function fresh(){return {version:1,audioProfile:2,includeSupplements:false,literacy:validateLiteracy(),history:[],mistakes:{},settings:{rate:DEFAULT_RATE,mode:'write',count:10},session:null,book:'g2a',unit:1,updated:0};}
@@ -13,4 +13,4 @@ export function load(){
 }
 export function save(state){try{state.updated=Date.now();localStorage.setItem(KEY,JSON.stringify(state));return true;}catch{return false;}}
 export function mergeBackup(state,data,catalog){const b=validateBackup(data);const history=[...new Map([...state.history,...b.history.filter(r=>catalog.has(r.id))].map(r=>[r.key,r])).values()].sort((a,b)=>a.at-b.at).slice(-5000);
- const mistakes={...state.mistakes};for(const [id,m] of Object.entries(b.mistakes)){if(catalog.has(id)&&(!mistakes[id]||m.last>mistakes[id].last))mistakes[id]=m;}return {...state,history,mistakes,literacy:mergeLiteracy(state.literacy,b.literacy)};}
+ const mistakes={...state.mistakes};for(const [id,m] of Object.entries(b.mistakes)){if(!catalog.has(id))continue;const old=mistakes[id];mistakes[id]=old?{...(m.last>old.last?m:old),errors:Math.max(old.errors,m.errors),created:Math.min(old.created,m.created)}:m;}const merged={...state,history,mistakes,literacy:mergeLiteracy(state.literacy,b.literacy)};restoreMistakes(merged,catalog);return merged;}
